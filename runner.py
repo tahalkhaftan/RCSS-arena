@@ -106,6 +106,16 @@ def monitor_snapshot(text, previous=None):
     return snapshot
 
 
+def league_options(league):
+    # Junior settings described by Nader Zare for the IranOpen starter league:
+    # https://ssim.forum.robocup.org/t/holding-starter-soccer-simulation-2d-league-for-juniors/22
+    if league == 'school':
+        return {'fullstate_l':'true','fullstate_r':'true','stamina_capacity':150000,'stamina_max':10000,'hear_max':11}
+    if league == 'university':
+        return {'fullstate_l':'false','fullstate_r':'false','stamina_capacity':130600,'stamina_max':8000,'hear_max':1}
+    raise ValueError('Invalid league')
+
+
 def run_match(config,teams,folder,cancel,progress=None,live=None,native=None):
     runtime=None;debug_tail=None
     if config.get('offline_logging') or config.get('debug_logging'):folder=folder/'server-logs'
@@ -122,6 +132,7 @@ def run_match(config,teams,folder,cancel,progress=None,live=None,native=None):
           'game_log_fixed_name':'match','text_log_fixed_name':'match','game_log_dir':str(folder),'text_log_dir':str(folder),
           # RCSS parses argv as configuration text: empty strings need quotes.
           'team_l_start':'""','team_r_start':'""','port':6000,'coach_port':6001,'olcoach_port':6002}
+    opts.update(league_options(config.get('league','university')))
     monitor=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); monitor.settimeout(.3)
     deadline=time.monotonic()+int(os.environ.get('MATCH_TIMEOUT_SECONDS','1800'))
     progress_writer=LatestProgress(progress) if progress else None

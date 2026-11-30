@@ -9,17 +9,14 @@ async function setup(tier='free',remaining=0){
 }
 (async()=>{
  const {el}=await setup();
- assert.equal(el('quotaNotice').hidden,false);assert.equal(el('usageFill').style.width,'100%');
- assert.equal(el('upgradeLink').href,'/plans?plan=plus');
+ assert.equal(el('quotaNotice').hidden,true);assert.equal(el('usageMeter').hidden,true);
+ assert.equal(el('upgradeBanner').hidden,true);assert.equal(el('offlineLogging').disabled,false);assert.equal(el('debugLogging').disabled,false);
  el('openSettings').listeners.click();assert.equal(el('settingsDialog').open,true);
  el('appearanceTab').listeners.click();assert.equal(el('settingsAppearance').hidden,false);assert.equal(el('settingsUsage').hidden,true);
  el('closeSettings').listeners.click();assert.equal(el('settingsDialog').open,false);
- let blocked=false;el('form').listeners.submit({preventDefault(){blocked=true;},stopImmediatePropagation(){}});
- assert.equal(blocked,true);assert.equal(el('settingsDialog').open,true);assert.equal(el('settingsUsage').hidden,false);
- const plus=await setup('plus',null);assert.equal(plus.el('upgradeLink').href,'/plans?plan=pro');assert.equal(plus.el('usageMeter').hidden,true);
- const pro=await setup('pro',null);assert.equal(pro.el('upgradeBanner').hidden,true);
+ let blocked=false;el('form').listeners.submit({preventDefault(){blocked=true;},stopImmediatePropagation(){}});assert.equal(blocked,false);
  // The same stored preference applies to auth and purchase pages before paint.
  const attributes={};const storageEvents={};const themeContext={document:{documentElement:{setAttribute:(k,v)=>attributes[k]=v}},localStorage:{getItem:()=> 'light'},window:{addEventListener:(k,fn)=>storageEvents[k]=fn}};
  vm.createContext(themeContext);vm.runInContext(fs.readFileSync('static/theme.js','utf8'),themeContext);assert.equal(attributes['data-theme'],'light');storageEvents.storage({key:'arena-theme',newValue:'dark'});assert.equal(attributes['data-theme'],'dark');
- console.log('PASS: usage settings, exhausted quota guard, Plus/Pro suggestions and shared theme');
+ console.log('PASS: free account settings and shared theme');
 })().catch(error=>{console.error(error);process.exitCode=1;});

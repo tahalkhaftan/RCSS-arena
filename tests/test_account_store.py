@@ -58,7 +58,9 @@ class AccountStore(unittest.TestCase):
                 with accounts.database() as db:
                     row = db.execute("SELECT plan,games FROM people WHERE id='paid'").fetchone()
                     self.assertEqual(tuple(row), ('pro', 5))
-                self.assertEqual(accounts.quota_status({'id': 'google:free', 'tier': 'free', 'guest': False})['remaining_games'], 23)
+                self.assertIsNone(accounts.quota_status({'id': 'google:free', 'tier': 'free', 'guest': False})['remaining_games'])
+                with accounts.database() as db:
+                    self.assertEqual(db.execute("SELECT games FROM quota_events WHERE id='daily'").fetchone()[0], 7)
             finally:
                 account_store.READY.clear()
 

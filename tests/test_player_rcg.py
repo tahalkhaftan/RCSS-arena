@@ -54,7 +54,7 @@ class PlayerRCG(unittest.TestCase):
             with zipfile.ZipFile(root/'logs.zip') as z:
                 self.assertEqual(z.read('logs/round-001-game-001/match.rcg').decode(), LOG)
                 self.assertEqual(len([p for p in z.namelist() if '/player-rcg/' in p]), 3)
-                self.assertFalse(any(p.endswith('.log') for p in z.namelist()))
+                self.assertTrue(any(p.endswith('.log') for p in z.namelist()))
 
 
 if __name__ == '__main__':

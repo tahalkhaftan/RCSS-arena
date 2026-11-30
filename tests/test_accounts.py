@@ -43,64 +43,19 @@ class Accounts(unittest.TestCase):
     def config(self, games=1, **kw):
         return {'rounds': 1, 'games_per_round': games, **kw}
 
-    def test_signed_in_quota_is_30_games_per_rolling_24_hours(self):
-        h = fixture()
-        now = 1900000000
-        with patch('accounts.time.time', return_value=now):
-            accounts.finish(accounts.reserve(h, self.config(20)), True)
-        with patch('accounts.time.time', return_value=now+3600):
-            accounts.finish(accounts.reserve(fixture(), self.config(10)), True)
-            self.assertEqual(accounts.quota_status(h.account)['remaining_games'], 0)
-            with self.assertRaises(ValueError):
-                accounts.reserve(h, self.config())
-        with patch('accounts.time.time', return_value=now+86400):
-            self.assertEqual(accounts.quota_status(h.account)['remaining_games'], 20)
-            accounts.finish(accounts.reserve(h, self.config(20)), True)
-            with self.assertRaises(ValueError):
-                accounts.reserve(h, self.config())
-        with patch('accounts.time.time', return_value=now+90000):
-            self.assertEqual(accounts.quota_status(h.account)['remaining_games'], 10)
-
-    def test_rejected_submission_refund_is_idempotent(self):
-        h = fixture()
-        ticket = accounts.reserve(h, self.config(30))
-        accounts.finish(ticket, False)
-        accounts.finish(ticket, False)
-        self.assertEqual(accounts.quota_status(h.account)['remaining_games'], 30)
-        accounts.finish(accounts.reserve(h, self.config(30)), True)
-        with self.assertRaises(ValueError):
-            accounts.reserve(h, self.config())
-
-    def test_multiple_rounds_count_every_game(self):
-        h = fixture()
-        accounts.finish(accounts.reserve(h, {'rounds': 5, 'games_per_round': 6}), True)
-        self.assertEqual(accounts.quota_status(h.account)['remaining_games'], 0)
-        with self.assertRaises(ValueError):
-            accounts.reserve(fixture('google:other'), self.config(31))
-
-    def test_simultaneous_requests_cannot_overspend_daily_quota(self):
-        h = fixture()
-        def submit(_):
-            try:
-                accounts.finish(accounts.reserve(h, self.config()), True)
-                return True
-            except ValueError:
-                return False
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            self.assertEqual(sum(pool.map(submit, range(42))), 30)
-
-    def test_plus_batch_cap_unlimited_runs_and_no_tier_forgery(self):
-        h = fixture(tier='plus')
-        for _ in range(7):
-            config = self.config(100, export_tier='pro')
+    def test_every_account_can_run_and_export_without_quota(self):
+        for tier in ('free', 'plus', 'pro', 'owner'):
+            h = fixture(tier=tier)
+            config = self.config(500, debug_logging=True, offline_logging=True)
             accounts.finish(accounts.reserve(h, config), True)
-            self.assertEqual(config['export_tier'], 'plus')
+            self.assertIsNone(accounts.quota_status(h.account)['remaining_games'])
+            self.assertEqual(config['export_tier'], 'pro')
+            with self.assertRaises(ValueError): accounts.reserve(h, self.config(501))
+
+    def test_multiple_rounds_obey_per_request_limit(self):
+        accounts.reserve(fixture(), {'rounds': 5, 'games_per_round': 100})
         with self.assertRaises(ValueError):
-            accounts.reserve(h, self.config(101))
-        with self.assertRaises(ValueError):
-            accounts.reserve(h, self.config(offline_logging=True))
-        for tier in ('pro', 'owner'):
-            accounts.finish(accounts.reserve(fixture(tier=tier), self.config(500, debug_logging=True)), True)
+            accounts.reserve(fixture(), {'rounds': 5, 'games_per_round': 101})
 
     def test_month_renewal_handles_short_month(self):
         from datetime import datetime, timezone
@@ -129,7 +84,7 @@ class Accounts(unittest.TestCase):
         h.end_headers = lambda: None
         accounts.send_archive(h, source, len(source.getvalue()))
         with zipfile.ZipFile(h.wfile) as z:
-            self.assertEqual(set(z.namelist()), {'match.rcg', 'match.rcl', 'results.json', 'replay.json.gz'})
+            self.assertEqual(set(z.namelist()), {'match.rcg', 'match.rcl', 'results.json', 'replay.json.gz', 'dataset.csv', 'debug.log'})
 
 
 class AccountHTTP(unittest.TestCase):
@@ -170,7 +125,7 @@ class AccountHTTP(unittest.TestCase):
         self.assertIn('ورود'.encode(), self.request('/login'))
         guest = json.loads(self.request('/api/account'))
         self.assertTrue(guest['guest'])
-        self.assertEqual(guest['remaining_games'], 5)
+        self.assertIsNone(guest['remaining_games'])
         self.request('/api/auth/owner', {'email': 'owner@example.com', 'password': 'owner-secret'})
         owner = json.loads(self.request('/api/account'))
         self.assertTrue(owner['owner'])
@@ -187,7 +142,7 @@ class AccountHTTP(unittest.TestCase):
         account = accounts.identity(h)
         accounts.finish(accounts.reserve(h, self.config(5)), True)
         self.jar.clear()
-        self.assertEqual(json.loads(self.request('/api/account'))['remaining_games'], 0)
+        self.assertIsNone(json.loads(self.request('/api/account'))['remaining_games'])
         token2 = next(iter(self.jar)).value
         with accounts.database() as db:
             person2 = db.execute('SELECT person FROM sessions WHERE token=?', (accounts.digest(token2),)).fetchone()[0]
@@ -209,17 +164,17 @@ class AccountHTTP(unittest.TestCase):
         for path in ('/login', '/signin', '/signup'):
             page = self.request(path)
             self.assertIn(b'/auth-ui.js', page)
-            self.assertIn('۳۰ بازی'.encode(), page)
+            self.assertIn('رایگان'.encode(), page)
         self.assertIn(b"/auth/google", self.request('/auth-ui.js'))
         self.login_user()
         account = json.loads(self.request('/api/account'))
-        self.assertEqual(account['remaining_games'], 30)
-        self.assertEqual(account['quota_window_seconds'], 86400)
+        self.assertIsNone(account['remaining_games'])
+        self.assertIsNone(account['quota_window_seconds'])
         accounts.finish(accounts.reserve(fixture(), self.config(12)), True)
-        self.assertEqual(json.loads(self.request('/api/account'))['remaining_games'], 18)
+        self.assertIsNone(json.loads(self.request('/api/account'))['remaining_games'])
         self.request('/api/auth/logout', {})
         self.login_user()
-        self.assertEqual(json.loads(self.request('/api/account'))['remaining_games'], 18)
+        self.assertIsNone(json.loads(self.request('/api/account'))['remaining_games'])
 
     def test_payment_and_owner_login_reject_cross_origin_or_missing_origin(self):
         with self.assertRaises(urllib.error.HTTPError) as error:
