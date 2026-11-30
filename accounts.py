@@ -178,56 +178,22 @@ def authorize(h):
     if match and not owns(account, match[1], match[2]):
         h.send(401 if account['guest'] else 404, {'error': 'Not found'})
         return False
-    if account['tier'] not in ('pro', 'owner') and re.search(r'/(?:build-log/(?:left|right)|log)$', path):
-        h.send(403, {'error': 'دانلود این فایل به اشتراک پرو نیاز دارد.'})
-        return False
     return True
 
 
 def reserve(h, config):
-    account = identity(h)
-    tier = account['tier']
+    # Execution is free for everyone; retain the safety limit per request.
+    identity(h)
     count = config['rounds'] * config['games_per_round']
-    limit = PLANS.get(tier, {}).get('max_games', 500 if tier == 'owner' else 5 if account['guest'] else DAILY_GAMES)
-    if count > limit:
-        raise ValueError(f'سقف هر درخواست برای حساب شما {limit} بازی است.')
-    if tier not in ('pro', 'owner') and (config.get('offline_logging') or config.get('debug_logging')):
-        raise ValueError('خروجی آفلاین، CSV و دیباگ به اشتراک پرو نیاز دارد.')
-    config['export_tier'] = tier  # Never trust the browser's requested tier.
-    ticket = secrets.token_hex(16)
-    with database() as db:
-        db.execute('BEGIN IMMEDIATE')
-        if tier == 'free' and not account['guest']:
-            used = db.execute('SELECT COALESCE(SUM(games),0) FROM quota_events WHERE person=? AND created>?',
-                              (account['id'], time.time()-QUOTA_WINDOW)).fetchone()[0]
-            if used + count > DAILY_GAMES:
-                raise ValueError('سهمیهٔ ۳۰ بازی در ۲۴ ساعت تکمیل شده است. کمی بعد دوباره امتحان کن.')
-            db.execute('INSERT INTO quota_events VALUES (?,?,?,?)', (ticket, account['id'], count, time.time()))
-        elif tier == 'free':
-            updated = db.execute('UPDATE people SET runs=runs+1,games=games+? WHERE id=? AND runs<5 AND games+?<=5', (count, account['id'], count))
-            db.execute('INSERT OR IGNORE INTO guest_usage(key) VALUES (?)', (account['bucket'],))
-            bucket = db.execute('UPDATE guest_usage SET runs=runs+1,games=games+? WHERE key=? AND runs<5 AND games+?<=5', (count, account['bucket'], count))
-            if bucket.rowcount != 1:
-                raise ValueError('سهمیهٔ مهمان تمام شده؛ با گوگل وارد شو و روزانه ۳۰ بازی اجرا کن.')
-            db.execute('INSERT INTO reservation_buckets VALUES (?,?)', (ticket, account['bucket']))
-            if updated.rowcount != 1:
-                raise ValueError('سهمیهٔ مهمان تمام شده؛ با گوگل وارد شو و روزانه ۳۰ بازی اجرا کن.')
-        db.execute('INSERT INTO reservations VALUES (?,?,?,?)', (ticket, account['id'], count, int(tier == 'free')))
-    return ticket
+    if not 1 <= count <= 500:
+        raise ValueError('حداکثر ۵۰۰ بازی در هر درخواست مجاز است.')
+    config['export_tier'] = 'pro'
+    return None
 
 
 def quota_status(account):
-    if account['tier'] != 'free':
-        return {'remaining_games': None, 'remaining_runs': None, 'quota_limit': None, 'quota_reset_at': None, 'quota_window_seconds': None}
-    if account['guest']:
-        return {'remaining_games': max(0, 5-account['games']), 'remaining_runs': max(0, 5-account['runs']),
-                'quota_limit': 5, 'quota_reset_at': None, 'quota_window_seconds': None}
-    with database() as db:
-        used = db.execute('SELECT COALESCE(SUM(games),0),MIN(created) FROM quota_events WHERE person=? AND created>?',
-                          (account['id'], time.time()-QUOTA_WINDOW)).fetchone()
-    return {'remaining_games': max(0, DAILY_GAMES-used[0]), 'remaining_runs': None,
-            'quota_limit': DAILY_GAMES, 'quota_reset_at': used[1]+QUOTA_WINDOW if used[1] is not None else None,
-            'quota_window_seconds': QUOTA_WINDOW}
+    return {'remaining_games': None, 'remaining_runs': None, 'quota_limit': None,
+            'quota_reset_at': None, 'quota_window_seconds': None}
 
 
 def finish(ticket, success):
@@ -256,38 +222,18 @@ def accepted(ticket):
 
 
 def allowed_export(name, tier):
-    return tier in ('pro', 'owner') or name.lower().endswith(('.rcg', '.rcl', '.json', '.json.gz'))
+    return True
 
 
 def send_archive(h, source, size):
-    """Filter downloads again, including old jobs and expired subscriptions."""
-    tier = identity(h)['tier']
-    if tier in ('pro', 'owner'):
-        h.send_response(200)
-        h.send_header('Content-Type', 'application/zip')
-        h.send_header('Content-Length', str(size))
-        h.send_header('Content-Disposition', 'attachment; filename="rcss-logs.zip"')
-        h.end_headers()
-        import shutil
-        shutil.copyfileobj(source, h.wfile)
-        return
+    """Stream the complete archive to any authorized user."""
     import shutil
-    with tempfile.TemporaryFile() as original, tempfile.TemporaryFile() as filtered:
-        shutil.copyfileobj(source, original)
-        original.seek(0)
-        with zipfile.ZipFile(original) as incoming, zipfile.ZipFile(filtered, 'w', zipfile.ZIP_DEFLATED) as outgoing:
-            for info in incoming.infolist():
-                if not info.is_dir() and allowed_export(info.filename, tier):
-                    with incoming.open(info) as src, outgoing.open(info.filename, 'w', force_zip64=True) as dst:
-                        shutil.copyfileobj(src, dst)
-        length = filtered.tell()
-        filtered.seek(0)
-        h.send_response(200)
-        h.send_header('Content-Type', 'application/zip')
-        h.send_header('Content-Length', str(length))
-        h.send_header('Content-Disposition', 'attachment; filename="rcss-logs.zip"')
-        h.end_headers()
-        shutil.copyfileobj(filtered, h.wfile)
+    h.send_response(200)
+    h.send_header('Content-Type', 'application/zip')
+    h.send_header('Content-Length', str(size))
+    h.send_header('Content-Disposition', 'attachment; filename="rcss-logs.zip"')
+    h.end_headers()
+    shutil.copyfileobj(source, h.wfile)
 
 
 def json_body(h):
