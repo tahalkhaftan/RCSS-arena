@@ -187,6 +187,35 @@ class Handler(BaseHandler):
         except (OSError,TimeoutError):pass
         finally:VIEWERS.release();self.close_connection=True
 
+    def do_DELETE(self):
+        if not self.auth(): return
+        origin=self.headers.get('Origin')
+        if origin and urlparse(origin).netloc!=self.headers.get('Host'):
+            return self.send(403,{'error':'Cross-origin request rejected'})
+        match=re.fullmatch(r'/api/tests/(\d+)',urlparse(self.path).path)
+        if not match: return self.send(404,{'error':'Not found'})
+        ident=match[1]
+        try:
+            gh=storage_client();gh.require_private();workflow=GitHub()
+            rel=gh.release(ident)
+            if not is_arena_release(rel): return self.send(404,{'error':'Not found'})
+            # A worker must be finished before its release and uploaded files are removed.
+            runs=workflow.json('/actions/workflows/matches.yml/runs?event=workflow_dispatch&per_page=100')['workflow_runs']
+            run=next((r for r in runs if r.get('display_title')=='Arena '+ident),None)
+            if not run or run.get('status')!='completed':
+                return self.send(409,{'error':'ابتدا منتظر پایان اجرای تست بمانید.'})
+            gh.json('/releases/'+ident,'DELETE')
+            CACHE.pop(ident,None)
+            with REPLAY_LOCK:
+                for key in list(REPLAY_CACHE):
+                    if key[1]==ident: REPLAY_CACHE.pop(key,None)
+            with accounts.database() as db: db.execute("DELETE FROM jobs WHERE kind='tests' AND id=?",(ident,))
+            return self.send(200,{'deleted':True})
+        except urllib.error.HTTPError as exc:
+            return self.send(502,{'error':'GitHub API: '+str(exc.code)})
+        except Exception as exc:
+            return self.send(400,{'error':str(exc)})
+
     def do_POST(self):
         path=urlparse(self.path).path
         if accounts.routes(self):return
