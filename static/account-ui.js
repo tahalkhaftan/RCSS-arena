@@ -13,7 +13,7 @@
  for(const button of tabs){button.addEventListener('click',()=>tab(button.dataset.settingsTab));button.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const index=tabs.indexOf(button),next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowLeft'?1:-1)+tabs.length)%tabs.length;tab(tabs[next].dataset.settingsTab);tabs[next].focus();});}
  function render(){
   el('accountStatus').textContent=account.guest?'مهمان':account.email;
-  el('accountLogin').hidden=!account.guest;el('accountSignup').hidden=!account.guest;el('accountLogout').hidden=account.guest;
+  el('accountLogin').hidden=true;el('accountSignup').hidden=true;el('accountLogout').hidden=true;
   el('accountTier').textContent='رایگان';el('accountQuota').textContent='استفاده از سایت رایگان است؛ هر درخواست تا ۵۰۰ بازی.';
   el('usageMeter').hidden=true;el('usageCount').textContent='';el('usageWindow').textContent='';el('usageReset').textContent='';el('quotaNotice').hidden=true;
   el('upgradeBanner').hidden=true;el('topUpgrade').hidden=true;
