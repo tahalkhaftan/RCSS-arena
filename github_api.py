@@ -21,7 +21,7 @@ class SafeRedirect(urllib.request.HTTPRedirectHandler):
 
 class GitHub:
     def __init__(self,repo=None,token=None):
-        self.repo=repo or os.environ['GITHUB_REPOSITORY'];self.token=token or os.environ['GITHUB_TOKEN']
+        self.repo=repo or os.environ['GITHUB_REPOSITORY'];self.token=(token or os.environ['GITHUB_TOKEN']).strip()
         self.base='https://api.github.com/repos/'+self.repo
         self.opener=urllib.request.build_opener(SafeRedirect())
     def require_private(self):
@@ -31,7 +31,12 @@ class GitHub:
         url=path if path.startswith('https://') else self.base+path
         headers={'Authorization':'Bearer '+self.token,'Accept':'application/octet-stream' if binary else 'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'RCSS-Arena','Content-Type':ctype}
         if body is not None and not isinstance(body,bytes): body=json.dumps(body).encode()
-        return self.opener.open(urllib.request.Request(url,data=body,method=method,headers=headers),timeout=120)
+        try:
+            return self.opener.open(urllib.request.Request(url,data=body,method=method,headers=headers),timeout=120)
+        except urllib.error.HTTPError as exc:
+            if exc.code==401:
+                raise ValueError('اعتبار دسترسی گیت‌هابِ سرور نامعتبر یا منقضی است؛ مدیر باید GITHUB_TOKEN و STORAGE_TOKEN را در تنظیمات Render اصلاح کند.') from None
+            raise
     def json(self,path,method='GET',body=None):
         with self.open(path,method,body) as r:
             data=r.read();return json.loads(data) if data else None
