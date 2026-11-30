@@ -125,10 +125,14 @@ class Handler(BaseHandler):
                     if run and run.get('status')=='completed' and run.get('conclusion')!='success':info.update(status='failed',error='Build workflow failed or was cancelled; check GitHub Actions logs')
                 return self.send(200,info)
             if path=='/api/tests':
-                rels=gh.json('/releases?per_page=100');rows=[]
-                for rel in rels:
-                    if is_arena_release(rel) and accounts.owns(self.account,'tests',rel['id']):
-                        rows.append({'id':str(rel['id']),'status':'unknown','started_at':rel['created_at']})
+                rows=[];page=1
+                while True:
+                    rels=gh.json('/releases?per_page=100&page='+str(page))
+                    for rel in rels:
+                        if is_arena_release(rel) and accounts.owns(self.account,'tests',rel['id']):
+                            rows.append({'id':str(rel['id']),'status':'unknown','started_at':rel['created_at']})
+                    if len(rels)<100: break
+                    page+=1
                 return self.send(200,rows)
             build_match=re.fullmatch(r'/api/tests/(\d+)/build-log/(left|right)',path)
             if build_match:
