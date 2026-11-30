@@ -90,6 +90,8 @@ def extract(blob,dest):
                 raise ValueError('Unsafe/missing ZIP symlink target: '+str(target.relative_to(dest)))
 
 def validate(c):
+    c['league']=c.get('league','university')
+    if c['league'] not in ('university','school'): raise ValueError('Invalid league')
     c['player_rcg']=selection(c.get('player_rcg'))
     for key in ('rounds','games_per_round'):
         if type(c.get(key)) is not int or not 1<=c[key]<=500: raise ValueError('Invalid match counts')
@@ -152,6 +154,24 @@ class Handler(BaseHTTPRequestHandler):
             p=job['root']/'logs.zip'
             if not p.exists(): self.send(409,{'error':'Archive is not ready'}); return
             with p.open('rb') as f: accounts.send_archive(self,f,p.stat().st_size)
+    def do_DELETE(self):
+        if not self.auth(): return
+        origin=self.headers.get('Origin')
+        if origin and urlparse(origin).netloc!=self.headers.get('Host'):
+            return self.send(403,{'error':'Cross-origin request rejected'})
+        match=re.fullmatch(r'/api/tests/([a-f0-9]{32})',urlparse(self.path).path)
+        if not match: return self.send(404,{'error':'Not found'})
+        ident=match[1]
+        with LOCK:
+            job=JOBS.get(ident)
+            if not job: return self.send(404,{'error':'Not found'})
+            if job['state']['status'] in ('queued','running') or (job.get('thread') and job['thread'].is_alive()):
+                return self.send(409,{'error':'ابتدا منتظر پایان تست بمانید.'})
+            try: shutil.rmtree(job['root'])
+            except OSError: return self.send(500,{'error':'حذف فایل‌های تست ممکن نشد.'})
+            del JOBS[ident]
+        with accounts.database() as db: db.execute("DELETE FROM jobs WHERE kind='tests' AND id=?",(ident,))
+        return self.send(200,{'deleted':True})
     def do_POST(self):
         if accounts.routes(self):return
         if not self.auth(): return
